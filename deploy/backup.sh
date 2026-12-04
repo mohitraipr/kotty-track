@@ -16,12 +16,13 @@ aws s3 cp "$OUT" "s3://$BUCKET/mysql/$(basename "$OUT")" --only-show-errors
 # Restore test: load into a scratch schema and compare per-table counts with live.
 M mysql -uroot -e "DROP DATABASE IF EXISTS restore_test; CREATE DATABASE restore_test;"
 gunzip -c "$OUT" | M mysql -uroot restore_test
-DIFF=$(M mysql -uroot -N -e "
-  SELECT COUNT(*) FROM (
-    SELECT table_name, table_rows FROM information_schema.tables WHERE table_schema='$DB_NAME'
-  ) a JOIN (
-    SELECT table_name, table_rows FROM information_schema.tables WHERE table_schema='restore_test'
-  ) b USING (table_name) WHERE ABS(CAST(a.table_rows AS SIGNED)-CAST(b.table_rows AS SIGNED)) > GREATEST(50, a.table_rows*0.02);")
+# Exact COUNT(*) per table in both schemas (information_schema.table_rows is only an estimate).
+counts() { for t in $(M mysql -uroot -N -e "SELECT table_name FROM information_schema.tables WHERE table_schema='$1' AND table_type='BASE TABLE' ORDER BY 1"); do
+  printf '%s\t%s\n' "$t" "$(M mysql -uroot -N -e "SELECT COUNT(*) FROM \`$1\`.\`$t\`")"; done; }
+counts "$DB_NAME" > /opt/kotty/dumps/live_counts.txt
+counts restore_test > /opt/kotty/dumps/restored_counts.txt
+# Live keeps changing during the restore; allow small drift on big tables, none on small ones.
+DIFF=$(join -t $'\t' /opt/kotty/dumps/live_counts.txt /opt/kotty/dumps/restored_counts.txt | awk -F'\t' '{d=$2-$3; if(d<0)d=-d; tol=($2>5000)?$2*0.01:5; if(d>tol) n++} END{print n+0}')
 M mysql -uroot -e "DROP DATABASE restore_test;"
 find /opt/kotty/dumps -name '*.sql.gz' -mtime +2 -delete
 [ "$DIFF" = "0" ] || { echo "RESTORE TEST MISMATCH: $DIFF tables differ"; exit 1; }
