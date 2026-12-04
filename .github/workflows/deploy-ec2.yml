@@ -1,11 +1,20 @@
 name: Deploy to EC2 (kotty-track)
 
-# Replaces deploy-aws.yml (ECS). Builds happen on the box itself (arm64), so no ECR.
-# Secrets needed: EC2_HOST (Elastic IP), EC2_SSH_KEY (private key for the `ubuntu` user).
+# Single-box deploy (account 898266726812). The runner assumes an OIDC role and
+# triggers `git pull && docker compose up -d --build` on the server through SSM,
+# so no SSH port or stored keys are needed. Build happens on the box (arm64).
 on:
   push:
     branches: [main]
   workflow_dispatch: {}
+
+permissions:
+  id-token: write
+  contents: read
+
+env:
+  AWS_REGION: ap-south-1
+  INSTANCE_ID: i-01118b600154edaf0
 
 jobs:
   test:
@@ -23,21 +32,29 @@ jobs:
     needs: test
     runs-on: ubuntu-latest
     steps:
-      - uses: appleboy/ssh-action@v1.2.0
+      - uses: aws-actions/configure-aws-credentials@v4
         with:
-          host: ${{ secrets.EC2_HOST }}
-          username: ubuntu
-          key: ${{ secrets.EC2_SSH_KEY }}
-          command_timeout: 30m
-          script: |
-            set -e
-            cd /opt/kotty
-            git fetch origin main && git reset --hard origin/main
-            cd deploy
-            docker compose up -d --build app
-            docker image prune -f
-            for i in $(seq 1 30); do
-              docker compose exec -T app node -e "require('http').get('http://localhost:8080/health',r=>process.exit(r.statusCode===200?0:1)).on('error',()=>process.exit(1))" && echo healthy && exit 0
-              sleep 5
-            done
-            echo "app did not become healthy"; docker compose logs --tail=100 app; exit 1
+          role-to-assume: arn:aws:iam::898266726812:role/kotty-track-github-deploy
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Deploy on the server via SSM
+        run: |
+          set -e
+          CID=$(aws ssm send-command --instance-ids "$INSTANCE_ID" --document-name AWS-RunShellScript \
+            --timeout-seconds 1800 --comment "deploy ${GITHUB_SHA::7}" \
+            --parameters '{"executionTimeout":["1800"],"commands":[
+              "set -e",
+              "cd /opt/kotty && sudo -u ubuntu git fetch -q origin main && sudo -u ubuntu git checkout -q -f -B main origin/main && git log --oneline -1",
+              "cd /opt/kotty/deploy && sudo -u ubuntu docker compose up -d --build app 2>&1 | tail -5",
+              "sudo -u ubuntu docker image prune -f >/dev/null",
+              "for i in $(seq 1 36); do sudo -u ubuntu docker compose exec -T app node -e \"require(\\\"http\\\").get(\\\"http://localhost:8080/health\\\",r=>process.exit(r.statusCode===200?0:1)).on(\\\"error\\\",()=>process.exit(1))\" && echo healthy && exit 0; sleep 5; done",
+              "echo app did not become healthy; sudo -u ubuntu docker compose logs --tail=80 app; exit 1"
+            ]}' --query Command.CommandId --output text)
+          echo "command $CID"
+          for i in $(seq 1 120); do
+            sleep 15
+            ST=$(aws ssm get-command-invocation --command-id "$CID" --instance-id "$INSTANCE_ID" --query Status --output text)
+            [ "$ST" = "InProgress" ] || [ "$ST" = "Pending" ] || break
+          done
+          aws ssm get-command-invocation --command-id "$CID" --instance-id "$INSTANCE_ID" --query '[StandardOutputContent,StandardErrorContent]' --output text
+          [ "$ST" = "Success" ]
