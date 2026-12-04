@@ -990,7 +990,7 @@ const {
   istDateString,
 } = require("../utils/picSizeReport");
 const { createOrReuseJob, getJob, fireSelfCall } = require("../utils/picReportJobs");
-const gcs = require("../utils/gcsClient");
+const gcs = require("../utils/awsStorageClient");
 
 
 /** The final PIC Report route */
@@ -1314,7 +1314,7 @@ router.get("/dashboard/pic-size-report", isAuthenticated, isOperator, async (req
         "Content-Disposition",
         'attachment; filename="PICReport-BySize.csv"'
       );
-      writePicSizeCsv(res, finalData);
+      await writePicSizeCsv(res, finalData);
     } else {
       return res.render("operatorSizeReport", {
         user: req.session.user,

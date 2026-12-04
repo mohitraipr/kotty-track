@@ -1,0 +1,60 @@
+# kotty-track on a single EC2 box: app + MySQL 8.4 + Caddy (TLS).
+# Lives at /opt/kotty on the server; `docker compose up -d --build` from this directory.
+services:
+  mysql:
+    image: mysql:8.4
+    restart: unless-stopped
+    command: >
+      --innodb-buffer-pool-size=1G
+      --max-connections=150
+      --log-bin=mysql-bin --binlog-expire-logs-seconds=259200
+      --character-set-server=utf8mb4 --collation-server=utf8mb4_0900_ai_ci
+      --default-time-zone=+05:30
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
+      MYSQL_DATABASE: ${DB_NAME}
+      MYSQL_USER: ${DB_USER}
+      MYSQL_PASSWORD: ${DB_PASSWORD}
+    volumes:
+      - /opt/kotty/data/mysql:/var/lib/mysql
+      - /opt/kotty/dumps:/dumps
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-uroot", "-p${MYSQL_ROOT_PASSWORD}"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    ports:
+      - "127.0.0.1:3306:3306"   # host-only, for dumps/restores and local inspection
+
+  app:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      DB_HOST: mysql
+      DB_PORT: "3306"
+      PORT: "8080"
+    depends_on:
+      mysql:
+        condition: service_healthy
+    volumes:
+      - /opt/kotty/data/uploads:/app/uploads
+      - /opt/kotty/data/logs:/app/logs
+    expose:
+      - "8080"
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      SITE_HOSTS: ${SITE_HOSTS:-erpkotty.in www.erpkotty.in}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - /opt/kotty/data/caddy:/data
+    depends_on:
+      - app
