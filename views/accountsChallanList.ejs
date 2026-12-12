@@ -92,6 +92,21 @@
             </a>
           <% } %>
         </form>
+        <form method="GET" action="/accounts-challan/list/download" class="d-flex flex-wrap gap-3 align-items-end mt-3 pt-3" style="border-top:1px solid var(--border-color, #e5e7eb);">
+          <div>
+            <label class="form-label">Challan date from</label>
+            <input type="date" name="from" class="form-input">
+          </div>
+          <div>
+            <label class="form-label">To</label>
+            <input type="date" name="to" class="form-input">
+          </div>
+          <input type="hidden" name="search" value="<%= search %>">
+          <button type="submit" class="btn btn-success" title="One row per challan item, for e-way bills. Blank dates = last 30 days.">
+            <i class="bi bi-file-earmark-excel"></i> Download Excel
+          </button>
+          <small class="text-muted">Blank dates = last 30 days<% if (search) { %>; current search "<%= search %>" applied<% } %>.</small>
+        </form>
       </div>
     </div>
 

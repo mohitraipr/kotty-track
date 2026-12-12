@@ -528,6 +528,101 @@ router.get('/list', isAuthenticated, isAccountsAdmin, async (req, res) => {
   }
 });
 
+// Excel download of challan data (for e-way bills): one row per challan item.
+// Filters: from/to on challan_date (default last 30 days) + the list search box.
+router.get('/list/download', isAuthenticated, isAccountsAdmin, async (req, res) => {
+  try {
+    const ExcelJS = require('exceljs');
+    const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+    const search = (req.query.search || '').trim();
+    let from = DATE_RE.test(req.query.from || '') ? req.query.from : '';
+    let to = DATE_RE.test(req.query.to || '') ? req.query.to : '';
+    let sql = 'SELECT * FROM challan WHERE 1 ';
+    const params = [];
+    if (from) { sql += ' AND DATE(challan_date) >= ?'; params.push(from); }
+    if (to) { sql += ' AND DATE(challan_date) <= ?'; params.push(to); }
+    if (!from && !to && !search) { sql += ' AND challan_date >= CURDATE() - INTERVAL 30 DAY'; }
+    if (search) {
+      sql += `
+        AND (
+          challan_no LIKE ?
+          OR JSON_SEARCH(items,'one',?,NULL,'$[*].lot_no') IS NOT NULL
+          OR JSON_SEARCH(items,'one',?,NULL,'$[*].manual_lot_number') IS NOT NULL
+        )`;
+      params.push(`%${search}%`, search, search);
+    }
+    sql += ' ORDER BY challan_date DESC, id DESC';
+    const [rows] = await pool.query(sql, params);
+
+    const wb = new ExcelJS.Workbook();
+    const ws = wb.addWorksheet('Challans');
+    ws.columns = [
+      { header: 'Challan Date', key: 'challan_date', width: 12 },
+      { header: 'Challan No', key: 'challan_no', width: 20 },
+      { header: 'Challan Type', key: 'challan_type', width: 12 },
+      { header: 'Sender Name', key: 'sender_name', width: 24 },
+      { header: 'Sender GSTIN', key: 'sender_gstin', width: 17 },
+      { header: 'Sender State', key: 'sender_state', width: 14 },
+      { header: 'Sender Address', key: 'sender_address', width: 36 },
+      { header: 'Consignee Name', key: 'consignee_name', width: 24 },
+      { header: 'Consignee GSTIN', key: 'consignee_gstin', width: 17 },
+      { header: 'Consignee Address', key: 'consignee_address', width: 36 },
+      { header: 'Place of Supply', key: 'place_of_supply', width: 14 },
+      { header: 'Vehicle No', key: 'vehicle_number', width: 13 },
+      { header: 'Purpose', key: 'purpose', width: 16 },
+      { header: 'Purpose Price', key: 'purpose_price', width: 12 },
+      { header: 'Item Type', key: 'item_type', width: 10 },
+      { header: 'Lot No', key: 'lot_no', width: 14 },
+      { header: 'Manual Lot No', key: 'manual_lot_number', width: 14 },
+      { header: 'SKU', key: 'sku', width: 24 },
+      { header: 'HSN/SAC', key: 'hsn', width: 11 },
+      { header: 'Quantity (PCS)', key: 'qty', width: 12 },
+      { header: 'Rate', key: 'rate', width: 8 },
+      { header: 'Taxable Value', key: 'taxable', width: 13 },
+      { header: 'Challan Total Taxable', key: 'total_taxable_value', width: 14 },
+      { header: 'Challan Total Amount', key: 'total_amount', width: 14 },
+    ];
+    ws.getRow(1).font = { bold: true };
+    ws.views = [{ state: 'frozen', ySplit: 1 }];
+
+    const num = (v) => (v === null || v === undefined || v === '' || isNaN(Number(v)) ? '' : Number(v));
+    for (const ch of rows) {
+      let items = ch.items;
+      if (typeof items === 'string') { try { items = JSON.parse(items); } catch (_) { items = []; } }
+      if (!Array.isArray(items) || !items.length) items = [{}];
+      const base = {
+        challan_date: ch.challan_date || '',
+        challan_no: ch.challan_no, challan_type: ch.challan_type,
+        sender_name: ch.sender_name, sender_gstin: ch.sender_gstin, sender_state: ch.sender_state,
+        sender_address: ch.sender_address,
+        consignee_name: ch.consignee_name, consignee_gstin: ch.consignee_gstin,
+        consignee_address: ch.consignee_address, place_of_supply: ch.place_of_supply,
+        vehicle_number: ch.vehicle_number, purpose: ch.purpose, purpose_price: num(ch.purpose_price),
+        total_taxable_value: num(ch.total_taxable_value), total_amount: num(ch.total_amount),
+      };
+      for (const it of items) {
+        ws.addRow({
+          ...base,
+          item_type: it.entryType || it.itemType || '',
+          lot_no: it.lot_no || '', manual_lot_number: it.manual_lot_number || '',
+          sku: it.sku || '', hsn: it.hsnSac || '',
+          qty: num(it.total_pieces), rate: num(it.rate), taxable: num(it.taxableValue),
+        });
+      }
+    }
+
+    const fname = `Challans_${from || 'start'}_to_${to || 'today'}.xlsx`;
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    res.setHeader('Content-Disposition', `attachment; filename="${fname}"`);
+    await wb.xlsx.write(res);
+    res.end();
+  } catch (err) {
+    console.error('[ERROR] GET /accounts-challan/list/download:', err);
+    req.flash('error', 'Could not build challan download');
+    res.redirect('/accounts-challan/list');
+  }
+});
+
 router.get(
   '/gst',
   isAuthenticated,

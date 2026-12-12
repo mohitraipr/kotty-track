@@ -301,7 +301,6 @@ router.get('/download', isAuthenticated, isOperator, async (req, res) => {
         columns.push({ header: 'Manual Cutting Date', key: 'cutting_approved_actual', width: 13 });
         continue;
       }
-      columns.push({ header: `${label} Approved On`, key: `${key}_approved_on`, width: 17 });
       columns.push({ header: `${label} Approved Actual Date`, key: `${key}_approved_actual`, width: 13 });
       columns.push({ header: `${label} Completed On`, key: `${key}_completed_on`, width: 17 });
       columns.push({ header: `${label} Completed Actual Date`, key: `${key}_completed_actual`, width: 13 });

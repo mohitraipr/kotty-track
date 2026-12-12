@@ -361,7 +361,6 @@ const PIC_REPORT_V2_COLUMNS = [
 
   { header: 'Stitch Operator',     key: 'stitchOp',          width: 14 },
   { header: 'Stitch Assigned On',  key: 'stitchAssignedOn',  width: 19 },
-  { header: 'Stitch Approved On',  key: 'stitchApprovedOn',  width: 19 },
   { header: 'Stitch Approved Actual Date',  key: 'stitchManualDate',  width: 14 },
   { header: 'Stitch Completed Actual Date', key: 'stitchDoneManualDate', width: 14 },
   { header: 'Stitch Approved',       key: 'stitchInQty',       width: 11 },
@@ -372,7 +371,6 @@ const PIC_REPORT_V2_COLUMNS = [
 
   { header: 'Assembly Operator',     key: 'assemblyOp',          width: 14 },
   { header: 'Assembly Assigned On',  key: 'assemblyAssignedOn',  width: 19 },
-  { header: 'Assembly Approved On',  key: 'assemblyApprovedOn',  width: 19 },
   { header: 'Assembly Approved Actual Date',  key: 'assemblyManualDate',  width: 14 },
   { header: 'Assembly Completed Actual Date', key: 'assemblyDoneManualDate', width: 14 },
   { header: 'Assembly Approved',       key: 'assemblyInQty',       width: 11 },
@@ -383,7 +381,6 @@ const PIC_REPORT_V2_COLUMNS = [
 
   { header: 'Washing Operator',     key: 'washingOp',          width: 14 },
   { header: 'Washing Assigned On',  key: 'washingAssignedOn',  width: 19 },
-  { header: 'Washing Approved On',  key: 'washingApprovedOn',  width: 19 },
   { header: 'Washing Approved Actual Date',  key: 'washingManualDate',  width: 14 },
   { header: 'Washing Completed Actual Date', key: 'washingDoneManualDate', width: 14 },
   { header: 'Washing Approved',       key: 'washingInQty_in',    width: 11 },
@@ -394,7 +391,6 @@ const PIC_REPORT_V2_COLUMNS = [
 
   { header: 'Wash-In Operator',     key: 'washInOp',           width: 14 },
   { header: 'Wash-In Assigned On',  key: 'washInAssignedOn',   width: 19 },
-  { header: 'Wash-In Approved On',  key: 'washInApprovedOn',   width: 19 },
   { header: 'Wash-In Approved Actual Date',  key: 'washInManualDate',   width: 14 },
   { header: 'Wash-In Completed Actual Date', key: 'washInDoneManualDate', width: 14 },
   { header: 'Wash-In Approved',       key: 'washInInQty',        width: 11 },
@@ -409,7 +405,6 @@ const PIC_REPORT_V2_COLUMNS = [
 
   { header: 'Finishing Operator',     key: 'finishingOp',          width: 14 },
   { header: 'Finishing Assigned On',  key: 'finishingAssignedOn',  width: 19 },
-  { header: 'Finishing Approved On',  key: 'finishingApprovedOn',  width: 19 },
   { header: 'Finishing Approved Actual Date',  key: 'finishingManualDate',  width: 14 },
   { header: 'Finishing Completed Actual Date', key: 'finishingDoneManualDate', width: 14 },
   { header: 'Finishing Approved',       key: 'finishingInQty',       width: 11 },
