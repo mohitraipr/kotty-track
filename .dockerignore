@@ -26,3 +26,12 @@ uploads
 .idea
 .vscode
 .claude
+
+# Single-box server layout (deploy/compose.yml builds with context = repo root,
+# and the server keeps runtime data beside the code). Never send these to the
+# build: MySQL/Caddy data is root-owned (unreadable → build fails) and huge, and
+# deploy/.env holds every production secret.
+data
+dumps
+deploy/.env
+deploy/*.sql.gz
