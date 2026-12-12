@@ -143,13 +143,17 @@ test('manual date: assignedOn reflects the effective date and *ManualDate keys p
       // already the effective (manual-preferred) date, manual_date is the raw shadow.
       stAssign: {
         is_approved: 1, assigned_on: '2026-08-03', approved_on: '2026-08-03',
-        manual_date: '2026-08-03', opName: 'stitchA', user_id: 9,
+        manual_date: '2026-08-03', done_manual_date: '2026-08-05', opName: 'stitchA', user_id: 9,
       },
     },
     dispatched: 0,
   });
-  assert.strictEqual(row.stitchManualDate, '03-08-2026');
-  assert.ok(row.stitchAssignedOn.startsWith('03-08-2026'));
+  // ISO so Excel reads them as dates, not text
+  assert.strictEqual(row.stitchManualDate, '2026-08-03');
+  assert.ok(row.stitchAssignedOn.startsWith('2026-08-03'));
+  // completed-side actual date (e.g. washing mark-done) is carried too
+  assert.strictEqual(row.stitchDoneManualDate, '2026-08-05');
+  assert.strictEqual(row.washingDoneManualDate, '');
   // stages without a manual date stay blank (denim, no assign yet)
   assert.strictEqual(row.finishingManualDate, '');
   assert.strictEqual(row.washingManualDate, '');
@@ -165,13 +169,16 @@ test('manual date: non-denim lots show the N/A dash on denim-only stage manual d
   assert.strictEqual(row.assemblyManualDate, '—');
   assert.strictEqual(row.washingManualDate, '—');
   assert.strictEqual(row.washInManualDate, '—');
+  assert.strictEqual(row.washingDoneManualDate, '—');
 });
 
 test('manual date: PIC_REPORT_V2_COLUMNS carries the five stage manual-date columns', () => {
   const keys = PIC_REPORT_V2_COLUMNS.map(c => c.key);
-  for (const k of ['stitchManualDate', 'assemblyManualDate', 'washingManualDate', 'washInManualDate', 'finishingManualDate']) {
+  for (const k of ['stitchManualDate', 'assemblyManualDate', 'washingManualDate', 'washInManualDate', 'finishingManualDate',
+                   'stitchDoneManualDate', 'assemblyDoneManualDate', 'washingDoneManualDate', 'washInDoneManualDate', 'finishingDoneManualDate']) {
     assert.ok(keys.includes(k), `missing column ${k}`);
   }
   const headers = PIC_REPORT_V2_COLUMNS.map(c => c.header);
-  assert.ok(headers.includes('Stitch Manual Date'));
+  assert.ok(headers.includes('Stitch Approved Actual Date'));
+  assert.ok(headers.includes('Washing Completed Actual Date'));
 });

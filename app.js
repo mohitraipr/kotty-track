@@ -1,6 +1,8 @@
 // app.js
 
 const express = require('express');
+// Every ExcelJS export writes real IST dates instead of text (utils/excelDates.js).
+require('./utils/excelDates').installExcelJsDatePatch();
 const session = require('express-session');
 const flash = require('connect-flash');
 const path = require('path');

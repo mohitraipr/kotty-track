@@ -19,6 +19,7 @@
 const { pool } = require('../config/db');
 const { fnv1a, buildPicSizeRows, writePicSizeCsv } = require('./picSizeReport');
 const gcs = require('./awsStorageClient');
+const { buildConsumptionRows, consumptionCsv, consumptionFilename } = require('./consumptionReport');
 
 const JOB_TTL_DAYS = 3; // best-effort cleanup of old job rows + their stored objects
 // A 'running' job older than this has lost its worker (e.g. ECS replaced the
@@ -132,6 +133,17 @@ async function processJob(jobId) {
 
   try {
     const params = JSON.parse(job.params_json);
+
+    // Roll-wise consumption report rides the same queue/poll/download flow.
+    if (job.report_type === 'consumption') {
+      const rows = await buildConsumptionRows(params);
+      const filename = consumptionFilename(params);
+      const gcsKey = `pic-report-jobs/${jobId}-${filename}`;
+      await gcs.putObject(gcsKey, Buffer.from(consumptionCsv(rows), 'utf8'), { contentType: 'text/csv; charset=utf-8' });
+      await markDone(jobId, { gcsKey, filename, rowCount: rows.length });
+      return;
+    }
+
     const rows = await buildPicSizeRows(params);
 
     const chunks = [];

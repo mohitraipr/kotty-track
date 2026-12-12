@@ -797,77 +797,91 @@ router.get("/dashboard/washing-summary/download", isAuthenticated, isOperator, a
 /**************************************************
  * Roll-wise Consumption Report
  * consumption = total_pieces / weight_used
+ *
+ * Same shape as the Size PIC report: a filter page with a preview, and a CSV
+ * download built by the background job runner (utils/picReportJobs.js).
  **************************************************/
-router.get("/dashboard/consumption/download", isAuthenticated, isOperator, async (req, res) => {
+const consumptionReport = require("../utils/consumptionReport");
+
+router.get("/dashboard/consumption", isAuthenticated, isOperator, async (req, res) => {
   try {
-    const [rows] = await pool.query(`
-      SELECT
-        l.fabric_type,
-        l.lot_no,
-        l.manual_lot_number,
-        DATE_FORMAT(l.manual_cutting_date, '%d-%m-%Y') AS manual_cutting_date,
-        DATE_FORMAT(COALESCE(l.manual_cutting_date, l.created_at), '%d-%m-%Y') AS cutting_date,
-        CASE
-          WHEN LOWER(l.flow_type) = 'denim'   THEN 'Denim'
-          WHEN LOWER(l.flow_type) = 'hosiery' THEN 'Hosiery'
-          ELSE COALESCE(l.flow_type, '')
-        END AS flow_type,
-        l.sku,
-        l.remark AS cutting_remark,
-        r.roll_no,
-        r.layers,
-        r.total_pieces AS pieces_in_roll,
-        r.weight_used,
-        COALESCE(r.remaining_weight, 0) AS remaining_weight,
-        ROUND(COALESCE(r.weight_used, 0) + COALESCE(r.remaining_weight, 0), 2) AS total_weight,
-        CASE
-          WHEN r.weight_used > 0 THEN ROUND(r.total_pieces / r.weight_used, 2)
-          ELSE 0
-        END AS consumption
-      FROM cutting_lot_rolls r
-      JOIN cutting_lots l ON r.cutting_lot_id = l.id
-      ORDER BY l.created_at DESC, r.roll_no
-    `);
-
-    const workbook = new ExcelJS.Workbook();
-    workbook.creator = "Kotty Track - Consumption Report";
-    const sheet = workbook.addWorksheet("Consumption Report");
-
-    sheet.columns = [
-      { header: "Fabric Type", key: "fabric_type", width: 18 },
-      { header: "Lot No", key: "lot_no", width: 15 },
-      { header: "Manual Lot No", key: "manual_lot_number", width: 16 },
-      { header: "Manual Cutting Date", key: "manual_cutting_date", width: 18 },
-      { header: "Cutting Date", key: "cutting_date", width: 14 },
-      { header: "Type", key: "flow_type", width: 12 },
-      { header: "SKU", key: "sku", width: 25 },
-      { header: "Cutting Remark", key: "cutting_remark", width: 30 },
-      { header: "Roll No", key: "roll_no", width: 12 },
-      { header: "Layers", key: "layers", width: 10 },
-      { header: "Pieces in Roll", key: "pieces_in_roll", width: 15 },
-      { header: "Weight Used (kg)", key: "weight_used", width: 16 },
-      { header: "Remaining Weight (kg)", key: "remaining_weight", width: 20 },
-      { header: "Total Weight (kg)", key: "total_weight", width: 17 },
-      { header: "Consumption (pcs/kg)", key: "consumption", width: 18 }
-    ];
-
-    // Style header row
-    sheet.getRow(1).font = { bold: true };
-    sheet.getRow(1).fill = {
-      type: 'pattern',
-      pattern: 'solid',
-      fgColor: { argb: 'FFE5E0D8' }
-    };
-
-    rows.forEach(r => sheet.addRow(r));
-
-    res.setHeader("Content-Disposition", 'attachment; filename="ConsumptionReport.xlsx"');
-    res.setHeader("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
-    await workbook.xlsx.write(res);
-    res.end();
+    const filters = consumptionReport.normaliseParams(req.query);
+    const [rows, summary, fabricTypes] = await Promise.all([
+      consumptionReport.buildConsumptionRows(filters, { limit: 300 }),
+      consumptionReport.summariseConsumption(filters),
+      consumptionReport.listFabricTypes(),
+    ]);
+    return res.render("operatorConsumptionReport", {
+      user: req.session.user,
+      filters, rows, summary, fabricTypes,
+      columns: consumptionReport.CONSUMPTION_COLUMNS,
+    });
   } catch (err) {
-    console.error("Error in /dashboard/consumption/download:", err);
+    console.error("Error in /dashboard/consumption:", err);
     return res.status(500).send("Server error");
+  }
+});
+
+// Old bookmark / hub link: the "download everything" button is gone; land on the page.
+router.get("/dashboard/consumption/download", isAuthenticated, isOperator, (req, res) => {
+  const qs = new URLSearchParams(req.query).toString();
+  return res.redirect("/operator/dashboard/consumption" + (qs ? "?" + qs : ""));
+});
+
+router.post("/dashboard/consumption/jobs", isAuthenticated, isOperator, async (req, res) => {
+  try {
+    const params = consumptionReport.normaliseParams(req.body || {});
+    const { id, reused } = await createOrReuseJob({
+      reportType: "consumption",
+      params,
+      userId: req.session.user && req.session.user.id,
+    });
+    if (!reused) fireSelfCall(id);
+    res.json({ jobId: id });
+  } catch (err) {
+    console.error("Error creating consumption job:", err);
+    res.status(500).json({ error: "Failed to start report job" });
+  }
+});
+
+router.get("/dashboard/consumption/jobs/:id", isAuthenticated, isOperator, async (req, res) => {
+  try {
+    const job = await getJob(req.params.id);
+    if (!job || job.report_type !== "consumption") return res.status(404).json({ error: "Job not found" });
+    if (job.status === "done") {
+      return res.json({
+        status: "done",
+        downloadUrl: `/operator/dashboard/consumption/jobs/${job.id}/download`,
+        rowCount: job.row_count,
+      });
+    }
+    if (job.status === "failed") {
+      return res.json({ status: "failed", message: job.message || "Report generation failed" });
+    }
+    res.json({ status: job.status });
+  } catch (err) {
+    console.error("Error checking consumption job:", err);
+    res.status(500).json({ error: "Failed to check job status" });
+  }
+});
+
+router.get("/dashboard/consumption/jobs/:id/download", isAuthenticated, isOperator, async (req, res) => {
+  try {
+    const job = await getJob(req.params.id);
+    if (!job || job.report_type !== "consumption" || job.status !== "done" || !job.gcs_key) {
+      return res.status(404).send("Report not ready or not found");
+    }
+    const obj = await gcs.getObject(job.gcs_key);
+    res.setHeader("Content-Type", obj.ContentType || "text/csv; charset=utf-8");
+    res.setHeader("Content-Disposition", `attachment; filename="${job.filename}"`);
+    obj.Body.on("error", (err) => {
+      console.error("Error streaming consumption download:", err);
+      if (!res.headersSent) res.status(500).end();
+    });
+    obj.Body.pipe(res);
+  } catch (err) {
+    console.error("Error downloading consumption job:", err);
+    res.status(500).send("Failed to download report");
   }
 });
 
@@ -2368,7 +2382,7 @@ const DOCUMENTATION = {
       gotchas: '',
     },
     {
-      name: 'Reports (Consumption / PIC / Size-PIC / Lot-Dept / Employees)', path: '/operator/dashboard/consumption/download', role: 'operator',
+      name: 'Reports (Consumption / PIC / Size-PIC / Lot-Dept / Employees)', path: '/operator/dashboard/consumption', role: 'operator',
       what: 'A family of Excel downloads: fabric consumption (with width/GSM, manual lot no, cutting date, type), in-production size PIC reports, lot-department counts, and employee exports.',
       how: ['Open the relevant download link from the hub (Consumption, PIC Report, Size PIC Report, Lot Dept Counts, Employee Excel).', 'The Excel generates and downloads.'],
       gotchas: 'These are report exports, not live screens.',

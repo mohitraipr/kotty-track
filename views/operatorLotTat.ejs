@@ -69,6 +69,8 @@
     }
     .step .master { font-weight: 500; font-size: 0.88rem; color: #111827; }
     .step .ts { font-size: 0.72rem; color: #9ca3af; margin-top: 2px; }
+    .step .actual-tag { font-size: 9px; font-weight: 700; text-transform: uppercase; letter-spacing: .03em;
+      color: #1d4ed8; background: #dbeafe; border-radius: 4px; padding: 0 4px; margin-left: 2px; }
     .step .days {
       font-size: 0.85rem; font-weight: 600; color: #111827; margin-top: 3px;
     }
@@ -139,7 +141,7 @@
   </header>
   <div class="page-head">
     <h1><i class="bi bi-speedometer2"></i> Lot TAT</h1>
-    <div class="sub">All lots, per-stage elapsed days vs TAT (from events).</div>
+    <div class="sub">All lots, per-stage elapsed days vs TAT (from events). Dates tagged <span class="actual-tag" style="font-size:9px;font-weight:700;color:#1d4ed8;background:#dbeafe;border-radius:4px;padding:0 4px;">ACTUAL</span> were entered by the operator; the download carries every date.</div>
     <div class="tat-banner">
       <span class="item">Cutting <strong>3d</strong></span>
       <span class="item">Stitching <strong>7d</strong></span>
@@ -234,10 +236,24 @@
     return `<div class="${cls}">
       <div class="stage-name">${label}</div>
       <div class="master">${t.master || '—'}</div>
-      <div class="ts">${fmtDate(t.entered)}${t.exited ? ' → ' + fmtDate(t.exited) : ''}</div>
+      ${dateLines(t)}
       ${dayLine}
       <div class="tat-tag">TAT ${t.tat}d ${t.overdue ? '· over' : ''}</div>
     </div>`;
+  }
+
+  // A lot's movement can carry up to three operator-entered dates: the manual
+  // cutting date, and per stage an actual date on the "taken" (approve) step and
+  // on the "done" (complete) step. Show the entered date when there is one,
+  // tagged "actual"; otherwise the system date.
+  function dateLine(label, actual, system) {
+    if (actual) return `<div class="ts">${label} ${fmtDate(actual)} <span class="actual-tag" title="Entered by the operator">actual</span></div>`;
+    if (system) return `<div class="ts">${label} ${fmtDate(system)}</div>`;
+    return '';
+  }
+  function dateLines(t) {
+    if (t.stage === 'cutting') return dateLine('Cut', t.approved_actual, t.approved_on);
+    return dateLine('In', t.approved_actual, t.approved_on) + dateLine('Done', t.completed_actual, t.completed_on);
   }
 
   function lotCard(lot) {

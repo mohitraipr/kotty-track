@@ -1,0 +1,292 @@
+<%- include('partials/header', { pageTitle: 'Consumption Report' }) %>
+<%- include('partials/navbar', { user: user, dashboardUrl: '/operator/dashboard' }) %>
+
+<main class="main-content" style="margin-left: 0;">
+  <div class="container-fluid" style="max-width: var(--content-max-width); margin: 0 auto;">
+    <div class="breadcrumbs">
+      <a href="/operator/dashboard">Dashboard</a>
+      <span class="separator"><i class="bi bi-chevron-right"></i></span>
+      <span>Consumption Report</span>
+    </div>
+
+    <div class="page-header">
+      <h1 class="page-title">Roll-wise Consumption Report</h1>
+      <p class="page-subtitle">Pieces per kg for every roll cut in the chosen range <span class="text-muted">(Default: last 30 days by cutting date)</span></p>
+    </div>
+
+    <div class="card mb-4">
+      <div class="card-header">
+        <h5 class="card-title"><i class="bi bi-funnel me-2"></i>Report Filters</h5>
+      </div>
+      <div class="card-body">
+        <form id="filterForm" method="get" action="/operator/dashboard/consumption">
+          <div class="row g-3">
+            <div class="col-md-4 col-lg-2">
+              <label class="form-label">Lot Type</label>
+              <select name="lotType" class="form-select form-input">
+                <option value="all" <%= filters.lotType === 'all' ? 'selected' : '' %>>All</option>
+                <option value="denim" <%= filters.lotType === 'denim' ? 'selected' : '' %>>Denim</option>
+                <option value="hosiery" <%= filters.lotType === 'hosiery' ? 'selected' : '' %>>Hosiery</option>
+              </select>
+            </div>
+
+            <div class="col-md-4 col-lg-3">
+              <label class="form-label">Fabric Type</label>
+              <select name="fabricType" class="form-select form-input">
+                <option value="" <%= !filters.fabricType ? 'selected' : '' %>>All fabrics</option>
+                <% fabricTypes.forEach(function (f) { %>
+                  <option value="<%= f %>" <%= filters.fabricType === f ? 'selected' : '' %>><%= f %></option>
+                <% }) %>
+              </select>
+            </div>
+
+            <div class="col-md-4 col-lg-2">
+              <label class="form-label">Date Filter</label>
+              <select name="dateFilter" class="form-select form-input">
+                <option value="cuttingDate" <%= filters.dateFilter === 'cuttingDate' ? 'selected' : '' %>>Cutting Date</option>
+                <option value="createdAt" <%= filters.dateFilter === 'createdAt' ? 'selected' : '' %>>Created At</option>
+              </select>
+            </div>
+
+            <div class="col-md-4 col-lg-2">
+              <label class="form-label">Start Date</label>
+              <input type="date" name="startDate" class="form-control form-input" value="<%= filters.startDate %>">
+            </div>
+
+            <div class="col-md-4 col-lg-2">
+              <label class="form-label">End Date</label>
+              <input type="date" name="endDate" class="form-control form-input" value="<%= filters.endDate %>">
+            </div>
+          </div>
+
+          <div class="d-flex gap-2 mt-4 flex-wrap">
+            <button type="submit" class="btn btn-outline-primary">
+              <i class="bi bi-eye me-2"></i>Show Preview
+            </button>
+            <button type="button" class="btn btn-primary" onclick="downloadReport()">
+              <i class="bi bi-download me-2"></i>Download Report
+            </button>
+            <a href="/operator/dashboard/consumption" class="btn btn-outline-secondary">
+              <i class="bi bi-arrow-clockwise me-2"></i>Reset
+            </a>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <div class="row g-3 mb-4">
+      <% [['Lots', summary.lots.toLocaleString('en-IN')],
+          ['Rolls', summary.rolls.toLocaleString('en-IN')],
+          ['Pieces', summary.pieces.toLocaleString('en-IN')],
+          ['Weight Used (kg)', summary.weightUsed.toLocaleString('en-IN')],
+          ['Overall pcs/kg', summary.consumption]].forEach(function (k) { %>
+        <div class="col-6 col-md-4 col-lg">
+          <div class="card h-100"><div class="card-body">
+            <div class="text-muted" style="font-size: var(--text-xs); text-transform: uppercase; letter-spacing: .04em;"><%= k[0] %></div>
+            <div style="font-size: 1.5rem; font-weight: 700;"><%= k[1] %></div>
+          </div></div>
+        </div>
+      <% }) %>
+    </div>
+
+    <div class="card">
+      <div class="card-header">
+        <h5 class="card-title"><i class="bi bi-table me-2"></i>Data Preview</h5>
+        <span class="badge badge-neutral">
+          <%= summary.rolls > rows.length ? ('First ' + rows.length + ' of ' + summary.rolls.toLocaleString('en-IN') + ' rolls — download for all') : (rows.length + ' rolls') %>
+        </span>
+      </div>
+      <% if (!rows.length) { %>
+        <div class="card-body text-muted">No rolls were cut in this range. Widen the dates or clear the filters.</div>
+      <% } else { %>
+      <div class="table-responsive">
+        <table class="table table-sm" style="font-size: var(--text-xs);">
+          <thead>
+            <tr><% columns.forEach(function (c) { %><th><%= c.header %></th><% }) %></tr>
+          </thead>
+          <tbody>
+            <% rows.forEach(function (r) { %>
+              <tr><% columns.forEach(function (c) { %><td><%= (r[c.key] === null || r[c.key] === undefined) ? '' : r[c.key] %></td><% }) %></tr>
+            <% }) %>
+          </tbody>
+        </table>
+      </div>
+      <% } %>
+    </div>
+  </div>
+</main>
+
+<div id="overlaySpinner" class="overlay-spinner">
+  <div class="spinner-content">
+    <div class="spinner-border text-primary" style="width: 3rem; height: 3rem;"></div>
+    <h5>Generating Consumption Report</h5>
+    <p id="spinnerStatus">Please wait...</p>
+  </div>
+</div>
+
+<style>
+  /* Page-specific styles */
+  code {
+    font-family: var(--font-mono);
+    font-size: var(--text-xs);
+    background: var(--gray-100);
+    padding: 2px 6px;
+    border-radius: var(--radius-sm);
+  }
+
+  .table td code {
+    color: var(--text-secondary);
+  }
+
+  .table th {
+    white-space: nowrap;
+  }
+
+  /* Loading overlay */
+  .overlay-spinner {
+    position: fixed;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    background: rgba(26, 26, 26, 0.6);
+    display: none;
+    align-items: center;
+    justify-content: center;
+    z-index: 9999;
+  }
+
+  .overlay-spinner .spinner-content {
+    background: var(--surface-primary);
+    padding: 2rem;
+    border-radius: var(--radius-lg);
+    text-align: center;
+    min-width: 280px;
+    box-shadow: var(--shadow-lg);
+  }
+
+  .overlay-spinner .spinner-content h5 {
+    font-family: var(--font-heading);
+    font-size: var(--text-lg);
+    font-weight: 600;
+    color: var(--text-primary);
+    margin-top: 1rem;
+    margin-bottom: 0.5rem;
+  }
+
+  .overlay-spinner .spinner-content p {
+    font-size: var(--text-sm);
+    color: var(--text-secondary);
+    margin: 0;
+  }
+
+  .spinner-border.text-primary {
+    color: var(--terracotta) !important;
+  }
+
+  /* Badge variants for this page */
+  .badge-info {
+    background: var(--info);
+    color: white;
+  }
+
+  .badge-success {
+    background: var(--success);
+    color: white;
+  }
+
+  .badge-warning {
+    background: var(--warning);
+    color: var(--charcoal);
+  }
+
+  .badge-primary {
+    background: var(--terracotta);
+    color: white;
+  }
+
+  /* Responsive table scroll indicator */
+  .table-responsive {
+    position: relative;
+  }
+
+  .table-responsive::after {
+    content: '';
+    position: absolute;
+    top: 0;
+    right: 0;
+    width: 30px;
+    height: 100%;
+    background: linear-gradient(to left, rgba(250,248,245,0.9), transparent);
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity var(--transition-fast);
+  }
+
+  @media (max-width: 1200px) {
+    .table-responsive::after {
+      opacity: 1;
+    }
+  }
+
+  /* Card footer styling */
+  .card-footer {
+    padding: 1rem 1.5rem;
+    background: var(--gray-50);
+    border-top: 1px solid var(--border-color);
+    font-size: var(--text-sm);
+    border-radius: 0 0 var(--radius-lg) var(--radius-lg);
+  }
+
+  /* Form input overrides for date inputs */
+  input[type="date"].form-input {
+    padding: 10px 14px;
+  }
+</style>
+
+<script>
+  function showSpinner() { document.getElementById('overlaySpinner').style.display = 'flex'; }
+  function hideSpinner() { document.getElementById('overlaySpinner').style.display = 'none'; }
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  let downloadInFlight = false;
+
+  // Same flow as the Size PIC report: queue a job, poll it, then download.
+  // A second click while one is running reuses the same job server-side.
+  async function downloadReport() {
+    if (downloadInFlight) return;
+    downloadInFlight = true;
+    const btn = document.querySelector('button[onclick="downloadReport()"]');
+    if (btn) btn.disabled = true;
+    const statusEl = document.getElementById('spinnerStatus');
+    showSpinner();
+    try {
+      const body = {};
+      for (const [k, v] of new FormData(document.getElementById('filterForm')).entries()) if (v) body[k] = v;
+      const createResp = await fetch('/operator/dashboard/consumption/jobs', {
+        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+      });
+      if (!createResp.ok) throw new Error('Could not start report job');
+      const { jobId } = await createResp.json();
+
+      const startedAt = Date.now();
+      while (Date.now() - startedAt < 10 * 60 * 1000) {
+        if (statusEl) statusEl.textContent = 'Generating report... ' + Math.round((Date.now() - startedAt) / 1000) + 's elapsed.';
+        const pollResp = await fetch('/operator/dashboard/consumption/jobs/' + jobId);
+        if (!pollResp.ok) throw new Error('Lost track of the report job');
+        const job = await pollResp.json();
+        if (job.status === 'done') { window.location.href = job.downloadUrl; return; }
+        if (job.status === 'failed') throw new Error(job.message || 'Report generation failed');
+        await sleep(2000);
+      }
+      throw new Error('Report is taking unusually long — try again shortly.');
+    } catch (err) {
+      alert('Error downloading report: ' + err.message);
+    } finally {
+      hideSpinner();
+      downloadInFlight = false;
+      if (btn) btn.disabled = false;
+    }
+  }
+</script>
+
+<%- include('partials/footer') %>

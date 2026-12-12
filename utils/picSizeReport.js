@@ -91,20 +91,20 @@ function parseLotRemark(remark) {
   };
 }
 
+// Dates leave this module as ISO strings in IST ("2026-12-12 10:05:00",
+// "2026-12-12"). Excel parses ISO as a real date in every locale, whereas the
+// old en-GB "12-12-2026, 10:05:00" stayed a text cell and could not be sorted
+// or filtered by date.
+const { istDateTimeString, istDateOnlyString } = require('./excelDates');
+
 function fmtIST(d) {
-  if (!d) return '';
-  const dt = new Date(d);
-  if (isNaN(dt.getTime())) return '';
-  return dt.toLocaleString('en-GB', { timeZone: 'Asia/Kolkata' }).replace(/\//g, '-');
+  return istDateTimeString(d);
 }
 
 // Date-only variant for bare DATE columns (manual dates) — fmtIST would render
-// a meaningless ", 00:00:00" time on them.
+// a meaningless " 00:00:00" time on them.
 function fmtISTDate(d) {
-  if (!d) return '';
-  const dt = new Date(d);
-  if (isNaN(dt.getTime())) return '';
-  return dt.toLocaleDateString('en-GB', { timeZone: 'Asia/Kolkata' }).replace(/\//g, '-');
+  return istDateOnlyString(d);
 }
 
 function daysSince(dateValue) {
@@ -246,12 +246,8 @@ function buildEnhancedRow({
     fabricType: lot.fabric_type || '',
     sku: lot.sku,
     lotType: isDenim ? 'Denim' : 'Hosiery',
-    createdAt: lot.created_at
-      ? new Date(lot.created_at).toLocaleDateString('en-GB', { timeZone: 'Asia/Kolkata' }).replace(/\//g, '-')
-      : '',
-    manualCuttingDate: lot.manual_cutting_date
-      ? new Date(lot.manual_cutting_date).toLocaleDateString('en-GB', { timeZone: 'Asia/Kolkata' }).replace(/\//g, '-')
-      : '',
+    createdAt: fmtISTDate(lot.created_at),
+    manualCuttingDate: fmtISTDate(lot.manual_cutting_date),
     daysSinceCreated: daysSince(lot.created_at),
     totalCut,
     remark: lot.remark || '',
@@ -267,6 +263,7 @@ function buildEnhancedRow({
     stitchAssignedOn: fmtIST(stAssign && stAssign.assigned_on),
     stitchApprovedOn: fmtIST(stAssign && stAssign.approved_on),
     stitchManualDate: fmtISTDate(stAssign && stAssign.manual_date),
+    stitchDoneManualDate: fmtISTDate(stAssign && stAssign.done_manual_date),
     stitchInQty:     stitch.in,
     stitchOutQty:    stitch.out,
     stitchPendingQty: stitch.pending,
@@ -278,6 +275,7 @@ function buildEnhancedRow({
     assemblyAssignedOn: isDenim ? fmtIST(asmAssign && asmAssign.assigned_on) : '—',
     assemblyApprovedOn: isDenim ? fmtIST(asmAssign && asmAssign.approved_on) : '—',
     assemblyManualDate: isDenim ? fmtISTDate(asmAssign && asmAssign.manual_date) : '—',
+    assemblyDoneManualDate: isDenim ? fmtISTDate(asmAssign && asmAssign.done_manual_date) : '—',
     assemblyInQty:     assembly.in,
     assemblyOutQty:    assembly.out,
     assemblyPendingQty: assembly.pending,
@@ -289,6 +287,7 @@ function buildEnhancedRow({
     washingAssignedOn: isDenim ? fmtIST(washAssign && washAssign.assigned_on) : '—',
     washingApprovedOn: isDenim ? fmtIST(washAssign && washAssign.approved_on) : '—',
     washingManualDate: isDenim ? fmtISTDate(washAssign && washAssign.manual_date) : '—',
+    washingDoneManualDate: isDenim ? fmtISTDate(washAssign && washAssign.done_manual_date) : '—',
     washingInQty_in:  washing.in,
     washingOutQty:    washing.out,
     washingPendingQty: washing.pending,
@@ -300,6 +299,7 @@ function buildEnhancedRow({
     washInAssignedOn: isDenim ? fmtIST(washInAssign && washInAssign.assigned_on) : '—',
     washInApprovedOn: isDenim ? fmtIST(washInAssign && washInAssign.approved_on) : '—',
     washInManualDate: isDenim ? fmtISTDate(washInAssign && washInAssign.manual_date) : '—',
+    washInDoneManualDate: isDenim ? fmtISTDate(washInAssign && washInAssign.done_manual_date) : '—',
     washInInQty:     washIn.in,
     washInOutQty:    washIn.out,
     washInPendingQty: washIn.pending,
@@ -328,6 +328,7 @@ function buildEnhancedRow({
     finishingAssignedOn: fmtIST(finAssign && finAssign.assigned_on),
     finishingApprovedOn: fmtIST(finAssign && finAssign.approved_on),
     finishingManualDate: fmtISTDate(finAssign && finAssign.manual_date),
+    finishingDoneManualDate: fmtISTDate(finAssign && finAssign.done_manual_date),
     finishingInQty:     finishing.in,
     finishingOutQty:    finishing.out,
     finishingPendingQty: finishing.pending,
@@ -361,7 +362,8 @@ const PIC_REPORT_V2_COLUMNS = [
   { header: 'Stitch Operator',     key: 'stitchOp',          width: 14 },
   { header: 'Stitch Assigned On',  key: 'stitchAssignedOn',  width: 19 },
   { header: 'Stitch Approved On',  key: 'stitchApprovedOn',  width: 19 },
-  { header: 'Stitch Manual Date',  key: 'stitchManualDate',  width: 13 },
+  { header: 'Stitch Approved Actual Date',  key: 'stitchManualDate',  width: 14 },
+  { header: 'Stitch Completed Actual Date', key: 'stitchDoneManualDate', width: 14 },
   { header: 'Stitch Approved',       key: 'stitchInQty',       width: 11 },
   { header: 'Stitch Completed',      key: 'stitchOutQty',      width: 11 },
   { header: 'Stitch Pending Qty',  key: 'stitchPendingQty',  width: 12 },
@@ -371,7 +373,8 @@ const PIC_REPORT_V2_COLUMNS = [
   { header: 'Assembly Operator',     key: 'assemblyOp',          width: 14 },
   { header: 'Assembly Assigned On',  key: 'assemblyAssignedOn',  width: 19 },
   { header: 'Assembly Approved On',  key: 'assemblyApprovedOn',  width: 19 },
-  { header: 'Assembly Manual Date',  key: 'assemblyManualDate',  width: 13 },
+  { header: 'Assembly Approved Actual Date',  key: 'assemblyManualDate',  width: 14 },
+  { header: 'Assembly Completed Actual Date', key: 'assemblyDoneManualDate', width: 14 },
   { header: 'Assembly Approved',       key: 'assemblyInQty',       width: 11 },
   { header: 'Assembly Completed',      key: 'assemblyOutQty',      width: 11 },
   { header: 'Assembly Pending Qty',  key: 'assemblyPendingQty',  width: 12 },
@@ -381,7 +384,8 @@ const PIC_REPORT_V2_COLUMNS = [
   { header: 'Washing Operator',     key: 'washingOp',          width: 14 },
   { header: 'Washing Assigned On',  key: 'washingAssignedOn',  width: 19 },
   { header: 'Washing Approved On',  key: 'washingApprovedOn',  width: 19 },
-  { header: 'Washing Manual Date',  key: 'washingManualDate',  width: 13 },
+  { header: 'Washing Approved Actual Date',  key: 'washingManualDate',  width: 14 },
+  { header: 'Washing Completed Actual Date', key: 'washingDoneManualDate', width: 14 },
   { header: 'Washing Approved',       key: 'washingInQty_in',    width: 11 },
   { header: 'Washing Completed',      key: 'washingOutQty',      width: 11 },
   { header: 'Washing Pending Qty',  key: 'washingPendingQty',  width: 12 },
@@ -391,7 +395,8 @@ const PIC_REPORT_V2_COLUMNS = [
   { header: 'Wash-In Operator',     key: 'washInOp',           width: 14 },
   { header: 'Wash-In Assigned On',  key: 'washInAssignedOn',   width: 19 },
   { header: 'Wash-In Approved On',  key: 'washInApprovedOn',   width: 19 },
-  { header: 'Wash-In Manual Date',  key: 'washInManualDate',   width: 13 },
+  { header: 'Wash-In Approved Actual Date',  key: 'washInManualDate',   width: 14 },
+  { header: 'Wash-In Completed Actual Date', key: 'washInDoneManualDate', width: 14 },
   { header: 'Wash-In Approved',       key: 'washInInQty',        width: 11 },
   { header: 'Wash-In Completed',      key: 'washInOutQty',       width: 11 },
   { header: 'Wash-In Pending Qty',  key: 'washInPendingQty',   width: 12 },
@@ -405,7 +410,8 @@ const PIC_REPORT_V2_COLUMNS = [
   { header: 'Finishing Operator',     key: 'finishingOp',          width: 14 },
   { header: 'Finishing Assigned On',  key: 'finishingAssignedOn',  width: 19 },
   { header: 'Finishing Approved On',  key: 'finishingApprovedOn',  width: 19 },
-  { header: 'Finishing Manual Date',  key: 'finishingManualDate',  width: 13 },
+  { header: 'Finishing Approved Actual Date',  key: 'finishingManualDate',  width: 14 },
+  { header: 'Finishing Completed Actual Date', key: 'finishingDoneManualDate', width: 14 },
   { header: 'Finishing Approved',       key: 'finishingInQty',       width: 11 },
   { header: 'Finishing Completed',      key: 'finishingOutQty',      width: 11 },
   { header: 'Finishing Pending Qty',  key: 'finishingPendingQty',  width: 12 },
@@ -443,12 +449,13 @@ const PIC_REPORT_V2_COLUMNS = [
 // ---------------------------------------------------------------------------
 async function fetchLotEventAggregatesBatch(lotNos) {
   const sorted = lotNos.slice().sort();
-  const cacheKey = `lotAggEv-${sorted.length}-${fnv1a(sorted.join(','))}`;
+  const cacheKey = `lotAggEv2-${sorted.length}-${fnv1a(sorted.join(','))}`;
   return cache.fetchCached(cacheKey, async () => {
     const aggSql = (table, key) => `
       SELECT '${key}' AS stage, cl.lot_no,
              SUM(CASE WHEN e.event_type='complete' THEN e.pieces ELSE 0 END) AS completed,
-             SUM(CASE WHEN e.event_type='approve'  THEN e.pieces ELSE 0 END) AS approved
+             SUM(CASE WHEN e.event_type='approve'  THEN e.pieces ELSE 0 END) AS approved,
+             MAX(CASE WHEN e.event_type='complete' THEN e.manual_date END) AS done_manual_date
         FROM ${table} e
         JOIN cutting_lots cl ON cl.id = e.cutting_lot_id
        WHERE cl.lot_no IN (?)
@@ -546,13 +553,28 @@ async function fetchLotEventAggregatesBatch(lotNos) {
       return m;
     };
 
+    const maps = {
+      stitched:   latestApproveMap(stApproves),
+      assembled:  latestApproveMap(asmApproves),
+      washed:     latestApproveMap(washApproves),
+      washing_in: latestApproveMap(winApproves),
+      finished:   latestApproveMap(finApproves),
+    };
+    // Actual date the operator typed on the stage's "done" step (e.g. washing
+    // challan / mark-done). A complete always has a parent approve, so the map
+    // entry exists; guard anyway so a stray row can't fabricate an assignment.
+    for (const r of aggRows) {
+      const entry = maps[r.stage] && maps[r.stage][r.lot_no];
+      if (entry && r.done_manual_date) entry.done_manual_date = r.done_manual_date;
+    }
+
     return {
       lotSumsMap,
-      stitchMap: latestApproveMap(stApproves),
-      asmMap:    latestApproveMap(asmApproves),
-      washMap:   latestApproveMap(washApproves),
-      winMap:    latestApproveMap(winApproves),
-      finMap:    latestApproveMap(finApproves),
+      stitchMap: maps.stitched,
+      asmMap:    maps.assembled,
+      washMap:   maps.washed,
+      winMap:    maps.washing_in,
+      finMap:    maps.finished,
     };
   });
 }
@@ -688,14 +710,10 @@ function getDepartmentStatuses({
     const { isApproved, assigned_on, approved_on, opName } = stAssign;
     stitchingOp= opName|| "";
     stitchingAssignedOn = assigned_on
-      ? new Date(assigned_on)
-          .toLocaleString('en-GB', { timeZone: 'Asia/Kolkata' })
-          .replace(/\//g, '-')
+      ? fmtIST(assigned_on)
       : "N/A";
     stitchingApprovedOn = approved_on
-      ? new Date(approved_on)
-          .toLocaleString('en-GB', { timeZone: 'Asia/Kolkata' })
-          .replace(/\//g, '-')
+      ? fmtIST(approved_on)
       : "N/A";
 
     if (isApproved=== null) {
@@ -786,14 +804,10 @@ function getDepartmentStatuses({
       const { is_approved, assigned_on, approved_on, opName }= asmAssign;
       assemblyOp= opName|| "";
       assemblyAssignedOn = assigned_on
-        ? new Date(assigned_on)
-            .toLocaleString('en-GB', { timeZone: 'Asia/Kolkata' })
-            .replace(/\//g, '-')
+        ? fmtIST(assigned_on)
         : "N/A";
       assemblyApprovedOn = approved_on
-        ? new Date(approved_on)
-            .toLocaleString('en-GB', { timeZone: 'Asia/Kolkata' })
-            .replace(/\//g, '-')
+        ? fmtIST(approved_on)
         : "N/A";
 
       if (is_approved=== null) {
@@ -850,14 +864,10 @@ function getDepartmentStatuses({
         const { is_approved, assigned_on, approved_on, opName }= washAssign;
         washingOp= opName|| "";
         washingAssignedOn = assigned_on
-          ? new Date(assigned_on)
-              .toLocaleString('en-GB', { timeZone: 'Asia/Kolkata' })
-              .replace(/\//g, '-')
+          ? fmtIST(assigned_on)
           : "N/A";
         washingApprovedOn = approved_on
-          ? new Date(approved_on)
-              .toLocaleString('en-GB', { timeZone: 'Asia/Kolkata' })
-              .replace(/\//g, '-')
+          ? fmtIST(approved_on)
           : "N/A";
 
         if (is_approved=== null) {
@@ -911,14 +921,10 @@ function getDepartmentStatuses({
           const { is_approved, assigned_on, approved_on, opName }= washInAssign;
           washingInOp= opName|| "";
           washingInAssignedOn = assigned_on
-            ? new Date(assigned_on)
-                .toLocaleString('en-GB', { timeZone: 'Asia/Kolkata' })
-                .replace(/\//g, '-')
+            ? fmtIST(assigned_on)
             : "N/A";
           washingInApprovedOn = approved_on
-            ? new Date(approved_on)
-                .toLocaleString('en-GB', { timeZone: 'Asia/Kolkata' })
-                .replace(/\//g, '-')
+            ? fmtIST(approved_on)
             : "N/A";
 
           if (is_approved===null) {
@@ -978,14 +984,10 @@ function getDepartmentStatuses({
     const { is_approved, assigned_on, approved_on, opName }= finAssign;
     finishingOp= opName|| "";
     finishingAssignedOn = assigned_on
-      ? new Date(assigned_on)
-          .toLocaleString('en-GB', { timeZone: 'Asia/Kolkata' })
-          .replace(/\//g, '-')
+      ? fmtIST(assigned_on)
       : "N/A";
     finishingApprovedOn = approved_on
-      ? new Date(approved_on)
-          .toLocaleString('en-GB', { timeZone: 'Asia/Kolkata' })
-          .replace(/\//g, '-')
+      ? fmtIST(approved_on)
       : "N/A";
 
     if (is_approved===null) {

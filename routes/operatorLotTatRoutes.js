@@ -83,6 +83,7 @@ async function loadLotTat({ days, search, remark, flow, overdue, limit }) {
       flow_type: l.flow_type || 'unknown',
       remark: l.remark || '',
       created_at: l.created_at,
+      manual_cutting_date: l.manual_cutting_date || null,
       // Effective cut date: the user-declared floor date when present.
       cut_entered: l.manual_cutting_date || l.created_at,
       cutter: { user_id: l.cutter_id, name: l.cutter_name },
@@ -106,6 +107,12 @@ async function loadLotTat({ days, search, remark, flow, overdue, limit }) {
     for (const r of rows) {
       const slot = byLot[r.cutting_lot_id] || (byLot[r.cutting_lot_id] = {
         entered_at: null, completed_at: null, master_id: null, master: null,
+        // The three optional dates a lot's movement can carry, kept separately
+        // from the effective dates so the screen and Excel can show them:
+        // cutting has manual_cutting_date; each stage has an actual date on
+        // its approve (taken) step and on its complete (done) step.
+        approved_on: null, approved_actual: null,
+        completed_on: null, completed_actual: null,
       });
       // Effective date: manual (floor) date wins over the upload timestamp.
       // Manual dates can be out of created_at order, so min/max explicitly.
@@ -116,6 +123,15 @@ async function loadLotTat({ days, search, remark, flow, overdue, limit }) {
       if (r.event_type === 'complete') {
         if (!slot.completed_at || new Date(eff) > new Date(slot.completed_at)) {
           slot.completed_at = eff;
+          slot.completed_on = r.created_at;
+          slot.completed_actual = r.manual_date || null;
+        }
+      }
+      if (r.event_type === 'approve') {
+        if (!slot.approved_on || new Date(eff) < new Date(slot.approved_eff)) {
+          slot.approved_eff = eff;
+          slot.approved_on = r.created_at;
+          slot.approved_actual = r.manual_date || null;
         }
       }
       if (r.event_type === 'approve' && !slot.master_id) {
@@ -149,16 +165,23 @@ async function loadLotTat({ days, search, remark, flow, overdue, limit }) {
       const next  = stages[i + 1];
 
       let entered, master, masterId, completedAt;
+      let approvedOn = null, approvedActual = null, completedOn = null, completedActual = null;
       if (stage === 'cutting') {
         entered = lot.cut_entered;
         master  = lot.cutter.name;
         masterId = lot.cutter.user_id;
+        approvedOn = lot.created_at;
+        approvedActual = lot.manual_cutting_date;
       } else {
         const ev = lot.stages[stage];
         entered = ev ? ev.entered_at : null;
         master  = ev ? ev.master : null;
         masterId = ev ? ev.master_id : null;
         completedAt = ev ? ev.completed_at : null;
+        if (ev) {
+          approvedOn = ev.approved_on; approvedActual = ev.approved_actual;
+          completedOn = ev.completed_on; completedActual = ev.completed_actual;
+        }
       }
 
       // Exit = entered_at of next stage in this chain. For finishing,
@@ -193,6 +216,11 @@ async function loadLotTat({ days, search, remark, flow, overdue, limit }) {
         not_started: startMs == null,
         master: master || null,
         master_id: masterId || null,
+        approved_on: approvedOn || null,          // system time of the approve / lot creation
+        approved_actual: approvedActual || null,  // operator-entered actual date (optional)
+        completed_at: completedAt || null,        // effective done date (actual date wins)
+        completed_on: completedOn || null,        // system time of the latest complete
+        completed_actual: completedActual || null,
       });
 
       if (entered) prevExit = entered;
@@ -250,7 +278,11 @@ router.get('/download', isAuthenticated, isOperator, async (req, res) => {
 
     const wb = new ExcelJS.Workbook();
     const sheet = wb.addWorksheet('Lot TAT');
-    sheet.columns = [
+    const STAGE_COLS = [
+      ['cutting', 'Cutting', '3d'], ['stitching', 'Stitching', '7d'], ['assembly', 'Assembly', '7d'],
+      ['washing', 'Washing', '15d'], ['washing_in', 'Wash-In', '7d'], ['finishing', 'Finishing', '7d'],
+    ];
+    const columns = [
       { header: 'Lot No',        key: 'lot_no',         width: 14 },
       { header: 'Manual Lot No', key: 'manual_lot_number', width: 14 },
       { header: 'SKU',           key: 'sku',            width: 22 },
@@ -260,24 +292,29 @@ router.get('/download', isAuthenticated, isOperator, async (req, res) => {
       { header: 'Cutter',        key: 'cutter',         width: 14 },
       { header: 'Cut Date',      key: 'cut_date',       width: 12 },
       { header: 'Current Stage', key: 'current_stage',  width: 13 },
-      { header: 'Cutting (3d)',   key: 'cutting_days',     width: 11 },
-      { header: 'Cutting Master',  key: 'cutting_master',  width: 14 },
-      { header: 'Stitching (7d)', key: 'stitching_days',  width: 11 },
-      { header: 'Stitching Master', key: 'stitching_master', width: 14 },
-      { header: 'Assembly (7d)',  key: 'assembly_days',   width: 11 },
-      { header: 'Assembly Master', key: 'assembly_master', width: 14 },
-      { header: 'Washing (15d)',  key: 'washing_days',    width: 11 },
-      { header: 'Washing Master',  key: 'washing_master',  width: 14 },
-      { header: 'Wash-In (7d)',   key: 'washing_in_days', width: 11 },
-      { header: 'Wash-In Master',  key: 'washing_in_master', width: 14 },
-      { header: 'Finishing (7d)', key: 'finishing_days',  width: 11 },
-      { header: 'Finishing Master', key: 'finishing_master', width: 14 },
-      { header: 'Any Overdue',   key: 'any_overdue',    width: 10 },
     ];
+    for (const [key, label, tat] of STAGE_COLS) {
+      columns.push({ header: `${label} (${tat})`, key: `${key}_days`, width: 11 });
+      columns.push({ header: `${label} Master`, key: `${key}_master`, width: 14 });
+      if (key === 'cutting') {
+        columns.push({ header: 'Cutting Created On', key: 'cutting_approved_on', width: 17 });
+        columns.push({ header: 'Manual Cutting Date', key: 'cutting_approved_actual', width: 13 });
+        continue;
+      }
+      columns.push({ header: `${label} Approved On`, key: `${key}_approved_on`, width: 17 });
+      columns.push({ header: `${label} Approved Actual Date`, key: `${key}_approved_actual`, width: 13 });
+      columns.push({ header: `${label} Completed On`, key: `${key}_completed_on`, width: 17 });
+      columns.push({ header: `${label} Completed Actual Date`, key: `${key}_completed_actual`, width: 13 });
+    }
+    columns.push({ header: 'Any Overdue', key: 'any_overdue', width: 10 });
+    sheet.columns = columns;
 
-    const fmt = d => d ? new Date(d).toLocaleDateString('en-IN', {
-      day: '2-digit', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata'
-    }) : '';
+    // Real Date values: utils/excelDates.js writes them as IST dates Excel can sort.
+    const asDate = d => {
+      if (!d) return '';
+      const x = d instanceof Date ? d : new Date(d);
+      return isNaN(x.getTime()) ? '' : x;
+    };
 
     const dayCell = t => {
       if (!t) return '';
@@ -288,36 +325,32 @@ router.get('/download', isAuthenticated, isOperator, async (req, res) => {
 
     for (const lot of lots) {
       const byStage = Object.fromEntries(lot.timeline.map(t => [t.stage, t]));
+      const isDenim = lot.flow_type === 'denim';
+      const denimOnly = new Set(['assembly', 'washing', 'washing_in']);
       const row = {
         lot_no: lot.lot_no, manual_lot_number: lot.manual_lot_number || '', sku: lot.sku, dept: lot.flow_type,
         pieces: lot.pieces, remark: lot.remark || '',
-        cutter: lot.cutter.name || '', cut_date: fmt(lot.cut_entered),
+        cutter: lot.cutter.name || '', cut_date: asDate(lot.cut_entered),
         current_stage: lot.current_stage,
-        cutting_days: dayCell(byStage.cutting),
-        cutting_master: byStage.cutting ? byStage.cutting.master || '' : '',
-        stitching_days: dayCell(byStage.stitching),
-        stitching_master: byStage.stitching ? byStage.stitching.master || '' : '',
-        assembly_days: lot.flow_type === 'denim' ? dayCell(byStage.assembly) : 'N/A',
-        assembly_master: lot.flow_type === 'denim' && byStage.assembly ? byStage.assembly.master || '' : '',
-        washing_days: lot.flow_type === 'denim' ? dayCell(byStage.washing) : 'N/A',
-        washing_master: lot.flow_type === 'denim' && byStage.washing ? byStage.washing.master || '' : '',
-        washing_in_days: lot.flow_type === 'denim' ? dayCell(byStage.washing_in) : 'N/A',
-        washing_in_master: lot.flow_type === 'denim' && byStage.washing_in ? byStage.washing_in.master || '' : '',
-        finishing_days: dayCell(byStage.finishing),
-        finishing_master: byStage.finishing ? byStage.finishing.master || '' : '',
         any_overdue: lot.any_overdue ? 'YES' : '',
       };
+      for (const [key] of STAGE_COLS) {
+        const t = byStage[key];
+        if (!isDenim && denimOnly.has(key)) { row[`${key}_days`] = 'N/A'; continue; }
+        row[`${key}_days`] = dayCell(t);
+        row[`${key}_master`] = t ? t.master || '' : '';
+        row[`${key}_approved_on`] = t ? asDate(t.approved_on) : '';
+        row[`${key}_approved_actual`] = t ? asDate(t.approved_actual) : '';
+        row[`${key}_completed_on`] = t ? asDate(t.completed_on) : '';
+        row[`${key}_completed_actual`] = t ? asDate(t.completed_actual) : '';
+      }
       const r = sheet.addRow(row);
-      // Highlight overdue cells in red
-      const stageColMap = {
-        cutting: 9, stitching: 11, assembly: 13, washing: 15, washing_in: 17, finishing: 19,
-      };
+      // Highlight overdue stage cells in red (looked up by key, not position)
       for (const t of lot.timeline) {
         if (t.overdue) {
-          r.getCell(stageColMap[t.stage]).fill = {
-            type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFEE2E2' },
-          };
-          r.getCell(stageColMap[t.stage]).font = { color: { argb: 'FFB91C1C' }, bold: true };
+          const cell = r.getCell(`${t.stage}_days`);
+          cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFEE2E2' } };
+          cell.font = { color: { argb: 'FFB91C1C' }, bold: true };
         }
       }
     }
@@ -337,3 +370,4 @@ router.get('/download', isAuthenticated, isOperator, async (req, res) => {
 });
 
 module.exports = router;
+module.exports.loadLotTat = loadLotTat; // for scripted checks
